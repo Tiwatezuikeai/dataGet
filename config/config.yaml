@@ -1,0 +1,28 @@
+# Project configuration
+project:
+  name: dataGet
+  description: Web crawler project based on Scrapy
+
+# Global settings
+crawl:
+  default_delay: 1.0
+  retry_times: 3
+  timeout: 30
+  obey_robots: true
+
+# Proxy settings (optional)
+proxy:
+  enabled: false
+  url: ""
+
+# Database settings (optional)
+database:
+  enabled: false
+  type: ""
+  host: ""
+  port: 0
+  name: ""
+
+# GitHub API settings
+github:
+  token: ""  # 通过 .env 文件或 GITHUB_TOKEN 环境变量设置

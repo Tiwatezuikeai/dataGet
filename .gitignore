@@ -1,0 +1,43 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# Data
+data/raw/*
+data/processed/*
+!data/raw/.gitkeep
+!data/processed/.gitkeep
+
+# Logs
+logs/*
+!logs/.gitkeep
+
+# IDE
+.vscode/
+.idea/
+
+# Environment
+.env
+*.env.local
+
+# Temp (git clone 临时目录)
+tmp/*
+Thumbs.db
+.DS_Store
+
+# Root watcher logs
+watcher_*.log
+watcher_pid.txt
+
+# Generated output
+Local_Agent_Skills_Dataset/
+reports/
+run_logs/
+dailyWork/
+
+# Claude memory
+.claude/
+memory/

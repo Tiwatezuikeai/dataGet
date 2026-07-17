@@ -1,0 +1,283 @@
+# dataGet 分布式爬虫 — 完整基础设施
+# 使用方式:
+#   docker compose up -d redis prometheus grafana minio   # 启动基础设施
+#   docker compose run --rm scheduler                      # 注入种子数据
+#   docker compose run --rm discovery                      # Phase 1 (一次性)
+#   docker compose up -d --scale tree=2 tree               # Phase 2 (水平扩展)
+#   docker compose up -d --scale download=2 download       # Phase 3 (水平扩展)
+
+services:
+  # ============================================================
+  # Redis — 分布式队列、去重、限速计数
+  # ============================================================
+  redis:
+    image: docker.m.daocloud.io/redis:7-alpine
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    restart: always
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 5
+    networks:
+      - crawler_net
+
+  # ============================================================
+  # Prometheus — 指标采集与存储
+  # ============================================================
+  prometheus:
+    image: docker.m.daocloud.io/prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus_data:/prometheus
+      - sd_targets:/etc/prometheus/targets:ro
+    command:
+      - "--config.file=/etc/prometheus/prometheus.yml"
+      - "--storage.tsdb.retention.time=30d"
+    restart: always
+    networks:
+      - crawler_net
+
+  # ============================================================
+  # SD Targets Updater — 持续更新 Prometheus targets JSON
+  # 通过 Docker socket 发现 Worker 容器，写入文件供 Prometheus 读取
+  # ============================================================
+  sd_updater:
+    image: docker.m.daocloud.io/python:3.11-alpine
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - |
+        pip install --quiet docker 2>/dev/null
+        python -c "
+        import json, docker, time
+        client = docker.from_env()
+        output_path = '/targets/workers.json'
+        # 初始化空 JSON 防止 Prometheus 读取空文件报错
+        with open(output_path, 'w') as f:
+            json.dump([], f)
+        print('SD targets initialized (empty)')
+        while True:
+            try:
+                targets = []
+                for c in client.containers.list():
+                    name = c.name
+                    if not any(p in name for p in ['dataget-tree', 'dataget-download', 'dataget-discovery']):
+                        continue
+                    ip = c.attrs['NetworkSettings']['Networks']
+                    net_ip = None
+                    for net_name, net in ip.items():
+                        net_ip = net.get('IPAddress')
+                        if net_ip:
+                            break
+                    if net_ip:
+                        role = 'tree' if 'tree' in name else ('download' if 'download' in name else 'discovery')
+                        targets.append({'targets': [f'{net_ip}:9100'], 'labels': {'role': role, 'container': name}})
+                with open(output_path, 'w') as f:
+                    json.dump(targets, f, indent=2)
+                if targets:
+                    info = ', '.join(f\"{t['labels']['role']}={t['targets'][0]}\" for t in targets)
+                    print(f'SD targets: {len(targets)} workers ({info})')
+                else:
+                    print('SD targets: 0 workers (empty)')
+            except Exception as e:
+                print(f'SD updater error: {e}')
+                # 异常时也确保文件内容有效
+                with open(output_path, 'w') as f:
+                    json.dump([], f)
+            time.sleep(5)
+        "
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+      - sd_targets:/targets
+    restart: "no"
+    networks:
+      - crawler_net
+    profiles:
+      - full
+
+  # ============================================================
+  # Grafana — 可视化看板
+  # ============================================================
+  grafana:
+    image: docker.m.daocloud.io/grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    volumes:
+      - ./monitoring/grafana/datasources:/etc/grafana/provisioning/datasources:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/provisioning/dashboards:ro
+      - grafana_data:/var/lib/grafana
+    environment:
+      - GF_SECURITY_ADMIN_USER=admin
+      - GF_SECURITY_ADMIN_PASSWORD=admin
+    restart: always
+    depends_on:
+      - prometheus
+    networks:
+      - crawler_net
+
+  # ============================================================
+  # MinIO — 分布式对象存储（Worker 产出汇总）
+  # ============================================================
+  minio:
+    image: docker.m.daocloud.io/minio/minio:latest
+    ports:
+      - "9000:9000"   # API
+      - "9001:9001"   # Console
+    volumes:
+      - minio_data:/data
+    environment:
+      - MINIO_ROOT_USER=minioadmin
+      - MINIO_ROOT_PASSWORD=minioadmin
+    command: server /data --console-address ":9001"
+    restart: always
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:9000/minio/health/live"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    networks:
+      - crawler_net
+
+  # ============================================================
+  # Scheduler — 种子数据注入（一次性）
+  # ============================================================
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile.scheduler
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+    restart: "no"
+    profiles:
+      - full
+    networks:
+      - crawler_net
+
+  # ============================================================
+  # Discovery Worker — Phase 1: API 发现（一次性运行）
+  # ============================================================
+  discovery:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - SCRAPY_DISTRIBUTED=1
+      - SCRAPY_ROLE=discovery
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_TOKENS=${GITHUB_TOKENS:-}
+      - SKILLS_OUTPUT_ROOT=/app/data/Local_Agent_Skills_Dataset
+    ports:
+      - "9100"          # Prometheus 指标
+    volumes:
+      - .:/app
+      - ./Local_Agent_Skills_Dataset:/app/data/Local_Agent_Skills_Dataset
+    restart: "no"
+    profiles:
+      - full
+    networks:
+      - crawler_net
+
+  # ============================================================
+  # Tree Worker — Phase 2: Tree API 文件发现（可水平扩展）
+  # ============================================================
+  tree:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - SCRAPY_ROLE=tree
+      - WORKER_ID=
+      - TOTAL_WORKERS=${TOTAL_TREE_WORKERS:-2}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_TOKENS=${GITHUB_TOKENS:-}
+    ports:
+      - "9100"          # Docker 随机映射宿主机端口，容器内固定 9100
+    restart: "no"
+    profiles:
+      - full
+    networks:
+      - crawler_net
+    volumes:
+      - .:/app
+
+  # ============================================================
+  # Download Worker — Phase 3: git sparse checkout（可水平扩展）
+  # ============================================================
+  download:
+    build:
+      context: .
+      dockerfile: Dockerfile.worker
+    depends_on:
+      redis:
+        condition: service_healthy
+    environment:
+      - REDIS_URL=redis://redis:6379/0
+      - SCRAPY_ROLE=download
+      - WORKER_ID=
+      - TOTAL_WORKERS=${TOTAL_DOWNLOAD_WORKERS:-2}
+      - GITHUB_TOKEN=${GITHUB_TOKEN:-}
+      - GITHUB_TOKENS=${GITHUB_TOKENS:-}
+      - SKILLS_OUTPUT_ROOT=/app/data/Local_Agent_Skills_Dataset
+      - HTTPS_PROXY=${HTTPS_PROXY:-}
+      - HTTP_PROXY=${HTTP_PROXY:-}
+    ports:
+      - "9100"
+    volumes:
+      - .:/app
+      - ./Local_Agent_Skills_Dataset:/app/data/Local_Agent_Skills_Dataset
+    restart: "no"
+    profiles:
+      - full
+    networks:
+      - crawler_net
+
+  # ============================================================
+  # Merge — 数据归并（手动触发）
+  # ============================================================
+  merge:
+    build:
+      context: .
+      dockerfile: Dockerfile.merge
+    depends_on:
+      - minio
+    environment:
+      - MINIO_ENDPOINT=minio:9000
+      - MINIO_ACCESS_KEY=minioadmin
+      - MINIO_SECRET_KEY=minioadmin
+      - MINIO_BUCKET=crawler-output
+      - OUTPUT_DIR=/app/data/merged
+    volumes:
+      - ./Local_Agent_Skills_Dataset:/app/data/Local_Agent_Skills_Dataset
+    restart: "no"
+    profiles:
+      - merge-only
+    networks:
+      - crawler_net
+
+volumes:
+  redis_data:
+  prometheus_data:
+  grafana_data:
+  minio_data:
+  shared_data:
+  sd_targets:
+
+networks:
+  crawler_net:
+    driver: bridge

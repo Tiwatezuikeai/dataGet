@@ -1,0 +1,302 @@
+{
+  "__inputs": [
+    {
+      "name": "DS_PROMETHEUS",
+      "label": "Prometheus",
+      "description": "",
+      "type": "datasource",
+      "pluginId": "prometheus",
+      "pluginName": "Prometheus"
+    }
+  ],
+  "__requires": [
+    { "type": "grafana", "id": "grafana", "name": "Grafana", "version": "9.0.0" },
+    { "type": "datasource", "id": "prometheus", "name": "Prometheus", "version": "5.0.0" }
+  ],
+  "title": "dataGet 分布式爬虫监控",
+  "uid": "crawler-dashboard",
+  "version": 6,
+  "timezone": "browser",
+  "editable": true,
+  "refresh": "10s",
+  "templating": {
+    "list": [
+      {
+        "name": "worker",
+        "type": "query",
+        "label": "Worker",
+        "query": "label_values(worker_up, worker)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1
+      },
+      {
+        "name": "spider",
+        "type": "query",
+        "label": "爬虫",
+        "query": "label_values(crawler_pages_total, spider)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1
+      },
+      {
+        "name": "token",
+        "type": "query",
+        "label": "Token",
+        "query": "label_values(github_tokens_count, worker)",
+        "refresh": 1,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "Skills OK",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 0 },
+      "targets": [{
+        "expr": "sum(skills_download_total{status=\"ok\", worker=~\"$worker\"})",
+        "legendFormat": "OK"
+      }],
+      "description": "累计成功下载的技能数",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green" } ] }
+        }
+      }
+    },
+    {
+      "title": "Skills Skipped",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 0 },
+      "targets": [{
+        "expr": "sum(skills_download_total{status=\"skip\", worker=~\"$worker\"})",
+        "legendFormat": "Skipped"
+      }],
+      "description": "累计跳过的技能数（目录已存在）",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "orange" } ] }
+        }
+      }
+    },
+    {
+      "title": "Skills Failed",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 0 },
+      "targets": [{
+        "expr": "sum(skills_download_total{status=\"fail\", worker=~\"$worker\"})",
+        "legendFormat": "FAIL"
+      }],
+      "description": "累计下载失败的技能数",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "red" } ] }
+        }
+      }
+    },
+    {
+      "title": "成功率和跳过率",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 0 },
+      "targets": [{
+        "expr": "sum(skills_download_total{status=\"ok\", worker=~\"$worker\"}) / (sum(skills_download_total{status=\"ok\", worker=~\"$worker\"}) + sum(skills_download_total{status=\"fail\", worker=~\"$worker\"}) + sum(skills_download_total{status=\"skip\", worker=~\"$worker\"})) * 100",
+        "legendFormat": "成功率"
+      }],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent",
+          "color": { "mode": "fixed" },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green" } ] }
+        }
+      },
+      "description": "下载成功率（OK/(OK+Fail+Skip)）"
+    },
+    {
+      "title": "正在克隆",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 0 },
+      "targets": [{
+        "expr": "sum(skills_download_in_progress{worker=~\"$worker\"})",
+        "legendFormat": "active"
+      }],
+      "description": "当前正在克隆的仓库数",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "blue" } ] }
+        }
+      }
+    },
+    {
+      "title": "Worker 状态",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 0 },
+      "targets": [{
+        "expr": "count(worker_up{worker=~\"$worker\"} == 1)",
+        "legendFormat": "alive"
+      }],
+      "description": "当前在线的 Worker 数（worker_up==1）",
+      "fieldConfig": {
+        "defaults": {
+          "color": { "mode": "fixed" },
+          "mappings": [],
+          "thresholds": { "mode": "absolute", "steps": [ { "color": "green" } ] }
+        }
+      }
+    },
+    {
+      "title": "Download Rate (by status)",
+      "type": "graph",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 4 },
+      "targets": [{
+        "expr": "sum(rate(skills_download_total{worker=~\"$worker\"}[1m])) by (status)",
+        "legendFormat": "{{status}}"
+      }],
+      "description": "各状态技能下载速率（每分钟技能数）",
+      "yaxes": [{ "label": "skills/min" }, { "show": false }]
+    },
+    {
+      "title": "Cumulative Download Progress",
+      "type": "graph",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 4 },
+      "targets": [{
+        "expr": "sum(skills_download_total{worker=~\"$worker\"}) by (status)",
+        "legendFormat": "{{status}}"
+      }],
+      "description": "技能下载累计量趋势（ok/fail/skip 随时间累积）",
+      "yaxes": [{ "label": "skills" }, { "show": false }]
+    },
+    {
+      "title": "爬取速率",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 0, "y": 12 },
+      "targets": [{
+        "expr": "sum(rate(crawler_pages_total{worker=~\"$worker\", spider=~\"$spider\"}[1m]))",
+        "legendFormat": "pages/s"
+      }],
+      "description": "每分钟爬取页面数（Phase 1/2 适用，按所选 Worker/爬虫过滤）"
+    },
+    {
+      "title": "Item 产出速率",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 4, "y": 12 },
+      "targets": [{
+        "expr": "sum(rate(crawler_items_total{worker=~\"$worker\", spider=~\"$spider\"}[1m]))",
+        "legendFormat": "items/s"
+      }],
+      "description": "每分钟产出 Item 数（Phase 1/2 适用）"
+    },
+    {
+      "title": "错误率",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 8, "y": 12 },
+      "targets": [{
+        "expr": "sum(rate(crawler_pages_total{worker=~\"$worker\", spider=~\"$spider\", status=~\"5..|4..\"}[1m])) / sum(rate(crawler_pages_total{worker=~\"$worker\", spider=~\"$spider\"}[1m])) * 100",
+        "legendFormat": "error %"
+      }],
+      "description": "错误请求占比（Phase 1/2 适用）",
+      "unit": "percent"
+    },
+    {
+      "title": "队列深度",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 12, "y": 12 },
+      "targets": [{
+        "expr": "sum(crawler_queue_depth{worker=~\"$worker\"})",
+        "legendFormat": "total"
+      }],
+      "description": "所有队列待处理任务总数（按 Worker 过滤）"
+    },
+    {
+      "title": "在线 Workers",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 16, "y": 12 },
+      "targets": [{
+        "expr": "sum(worker_count{spider=~\"$spider\"})",
+        "legendFormat": "workers"
+      }],
+      "description": "当前在线 Worker 数量（scrapy_workers job，仅 Docker）"
+    },
+    {
+      "title": "GitHub Token 数",
+      "type": "stat",
+      "gridPos": { "h": 4, "w": 4, "x": 20, "y": 12 },
+      "targets": [{
+        "expr": "sum(github_tokens_count{worker=~\"$worker\"})",
+        "legendFormat": "tokens"
+      }],
+      "description": "当前配置的 GitHub Token 数"
+    },
+    {
+      "title": "页面/分钟趋势（按 Worker）",
+      "type": "graph",
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 16 },
+      "targets": [{
+        "expr": "sum(rate(crawler_pages_total{worker=~\"$worker\", spider=~\"$spider\"}[1m])) by (spider, worker)",
+        "legendFormat": "{{spider}} [{{worker}}]"
+      }],
+      "description": "各 Worker 页面/分钟趋势（Phase 1/2 适用）",
+      "yaxes": [{ "label": "pages/min" }, { "show": false }]
+    },
+    {
+      "title": "Item 产出速率（按 Worker）",
+      "type": "graph",
+      "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
+      "targets": [{
+        "expr": "sum(rate(crawler_items_total{worker=~\"$worker\", spider=~\"$spider\"}[1m])) by (type, worker)",
+        "legendFormat": "{{type}} [{{worker}}]"
+      }],
+      "description": "各 Worker Item 产出速率（Phase 1/2 适用）",
+      "yaxes": [{ "label": "items/min" }, { "show": false }]
+    },
+    {
+      "title": "队列深度详情（按 Worker）",
+      "type": "graph",
+      "gridPos": { "h": 8, "w": 8, "x": 0, "y": 24 },
+      "targets": [{
+        "expr": "crawler_queue_depth{worker=~\"$worker\"}",
+        "legendFormat": "{{queue}} [{{worker}}]"
+      }],
+      "description": "各 Worker 观察到的队列深度趋势",
+      "yaxes": [{ "label": "items" }, { "show": false }]
+    },
+    {
+      "title": "错误分布（按状态码 × Worker）",
+      "type": "piechart",
+      "gridPos": { "h": 8, "w": 8, "x": 8, "y": 24 },
+      "targets": [{
+        "expr": "sum(rate(crawler_pages_total{worker=~\"$worker\", spider=~\"$spider\", status=~\"5..|4..|0\"}[5m])) by (status, worker)",
+        "legendFormat": "{{status}} [{{worker}}]"
+      }],
+      "description": "按状态码和 Worker 的错误分布（0=连接异常）"
+    },
+    {
+      "title": "GitHub API 配额趋势（按 Token）",
+      "type": "graph",
+      "gridPos": { "h": 8, "w": 8, "x": 16, "y": 24 },
+      "targets": [{
+        "expr": "ratelimit_remaining{worker=~\"$worker\", token=~\"$token\"}",
+        "legendFormat": "{{token}} [{{worker}}]"
+      }],
+      "description": "各 Token 的 GitHub API 剩余配额趋势",
+      "yaxes": [{ "label": "remaining" }, { "show": false }]
+    }
+  ],
+  "schemaVersion": 35
+}

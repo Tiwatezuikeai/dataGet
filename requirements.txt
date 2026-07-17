@@ -1,0 +1,13 @@
+scrapy>=2.11.0,<2.14.0
+scrapy-redis>=0.9.0
+redis>=5.0.0
+prometheus-client>=0.20.0
+PyYAML>=6.0
+# Parsing
+lxml>=5.0.0
+parsel>=1.9.0
+# Utilities
+python-dateutil>=2.8.0
+# Testing
+pytest>=8.0.0
+pytest-cov>=4.1.0

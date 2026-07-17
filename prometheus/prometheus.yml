@@ -1,0 +1,59 @@
+# Prometheus 配置 — dataGet 分布式爬虫监控
+global:
+  scrape_interval:     15s
+  evaluation_interval: 15s
+
+# Alertmanager 配置（预留）
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets: []
+
+# 规则文件（预留告警规则）
+rule_files: []
+
+scrape_configs:
+  # -----------------------------------------------------------
+  # Prometheus 自身
+  # -----------------------------------------------------------
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # -----------------------------------------------------------
+  # Scrapy Worker 指标（通过 file_sd_configs 动态发现）
+  # sd_updater 容器持续更新 /etc/prometheus/targets/workers.json
+  # -----------------------------------------------------------
+  - job_name: "scrapy_workers"
+    scrape_interval: 10s
+    metrics_path: /metrics
+    file_sd_configs:
+      - files:
+          - "/etc/prometheus/targets/*.json"
+        refresh_interval: 5s
+
+  # -----------------------------------------------------------
+  # Redis 指标（通过 redis_exporter 可选）
+  # -----------------------------------------------------------
+  # - job_name: "redis"
+  #   static_configs:
+  #     - targets: ["redis_exporter:9121"]
+
+  # -----------------------------------------------------------
+  # Node Exporter（宿主机系统指标，可选）
+  # -----------------------------------------------------------
+  # - job_name: "node"
+  #   static_configs:
+  #     - targets: ["node_exporter:9100"]
+
+  # -----------------------------------------------------------
+  # Remote Phase 3 Worker（Linux 开发机，通过 SSH LocalForward :9101）
+  # -----------------------------------------------------------
+  - job_name: "remote_phase3"
+    scrape_interval: 10s
+    metrics_path: /metrics
+    static_configs:
+      - targets: ["host.docker.internal:22222"]
+        labels:
+          role: "download"
+          worker: "remote-linux"
